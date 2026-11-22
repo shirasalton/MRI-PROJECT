@@ -21,20 +21,20 @@ def get_traj(N_spokes=13, N_time=1, base_res=320, gind=1):
 
     base_lin = np.arange(N_samples).reshape(1, -1) - base_res
 
-    tau = 0.5 * (1 + 5**0.5)
-    base_rad = np.pi / (gind + tau - 1)
+    tau = 0.5 * (1 + 5**0.5) #golden angle
+    base_rad = np.pi / (gind + tau - 1) 
 
-    base_rot = np.arange(N_tot_spokes).reshape(-1, 1) * base_rad
+    base_rot = np.arange(N_tot_spokes).reshape(-1, 1) * base_rad #sets the amplitude 
 
     traj = np.zeros((N_tot_spokes, N_samples, 2))
-    traj[..., 0] = np.cos(base_rot) @ base_lin
-    traj[..., 1] = np.sin(base_rot) @ base_lin
+    traj[..., 0] = np.cos(base_rot) @ base_lin #real part
+    traj[..., 1] = np.sin(base_rot) @ base_lin #imagenary part
 
-    traj = traj / 2
+    traj = traj / 2 #shift the res into output res
 
-    traj = traj.reshape(N_time, N_spokes, N_samples, 2)
+    traj = traj.reshape(N_time, N_spokes, N_samples, 2) #make it intoo 4d
 
-    return np.squeeze(traj)
+    return np.squeeze(traj)#remove time if we did a static scan
 
 # %% compute coil sensitivity maps
 def get_coil(ksp, device=sp.Device(-1)):
@@ -48,7 +48,7 @@ def get_coil(ksp, device=sp.Device(-1)):
     traj = get_traj(N_spokes=N_spokes, N_time=1,
                     base_res=base_res, gind=1)
 
-    dcf = (traj[..., 0]**2 + traj[..., 1]**2)**0.5
+    dcf = (traj[..., 0]**2 + traj[..., 1]**2)**0.5 #TO COMPENSATE FOR THE OVEREXPRESSION OF LOWER FREQUNCIES
 
     F = sp.linop.NUFFT(ishape, traj)
 
@@ -131,7 +131,7 @@ if __name__ == "__main__":
     # %% retrospecitvely split spokes
     ksp_prep = np.swapaxes(ksp_redu, 0, 2)
     ksp_prep_shape = ksp_prep.shape
-    ksp_prep = np.reshape(ksp_prep, [N_time, args.spokes_per_frame] + list(ksp_prep_shape[1:]))
+    ksp_prep = np.reshape(ksp_prep, [N_time, args.spokes_per_frame] + list(ksp_prep_shape[1:])) # splits the spokes into time frames
     ksp_prep = np.transpose(ksp_prep, (3, 0, 2, 1, 4))
     ksp_prep = ksp_prep[:, :, None, :, None, :, :]
     print('  ksp_prep shape: ', ksp_prep.shape)
