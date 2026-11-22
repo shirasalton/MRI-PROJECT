@@ -97,35 +97,35 @@ if __name__ == "__main__":
 
 
     # %% read in k-space data
-    IN_DIR = args.dir + '/' + args.data
-    #print('> read in data ', IN_DIR)
-    f = h5py.File(IN_DIR, 'r')
-    ksp_f = f['kspace'][:].T
-    ksp_f = np.transpose(ksp_f, (4, 3, 2, 1, 0))
+    IN_DIR = args.dir + '/' + args.data #chain dir
+    #print('> read in data ', IN_DIR) 
+    f = h5py.File(IN_DIR, 'r') #save readonly
+    ksp_f = f['kspace'][:].T #take the kspace sampling from h5
+    ksp_f = np.transpose(ksp_f, (4, 3, 2, 1, 0)) #why?
     print('> kspace shape ', ksp_f.shape)
     f.close()
 
-    ksp = ksp_f[0] + 1j * ksp_f[1]
-    ksp = np.transpose(ksp, (3, 2, 0, 1))
+    ksp = ksp_f[0] + 1j * ksp_f[1] #make it a 1D array of complex numbers
+    ksp = np.transpose(ksp, (3, 2, 0, 1)) #np fft needs it last
 
     # zero-fill the slice dimension
-    partitions = ksp.shape[0]
-    shift = int(args.images_per_slab / 2 - args.center_partition)
+    partitions = ksp.shape[0] #how many z slices are there?
+    shift = int(args.images_per_slab / 2 - args.center_partition) #the requiered offset for the center of kspace to be in the center of our matrix
 
-    ksp_zf = np.zeros_like(ksp, shape=[args.images_per_slab] + list(ksp.shape[1:]))
-    ksp_zf[shift : shift + partitions, ...] = ksp
+    ksp_zf = np.zeros_like(ksp, shape=[args.images_per_slab] + list(ksp.shape[1:])) #change the dimenstions for the required ones and pad with zeros along z axis
+    ksp_zf[shift : shift + partitions, ...] = ksp #copy the rest and place in the right offset
 
-    ksp_zf = sp.fft(ksp_zf, axes=(0,))
+    ksp_zf = sp.fft(ksp_zf, axes=(0,)) #fft along the z axis
 
     N_slices, N_coils, N_spokes, N_samples = ksp_zf.shape
 
-    base_res = N_samples // 2
+    base_res = N_samples // 2 
 
-    N_time = N_spokes // args.spokes_per_frame
+    N_time = N_spokes // args.spokes_per_frame #how many frames we have
 
-    N_spokes_prep = N_time * args.spokes_per_frame
+    N_spokes_prep = N_time * args.spokes_per_frame #the remainder spokes
 
-    ksp_redu = ksp_zf[:, :, :N_spokes_prep, :]
+    ksp_redu = ksp_zf[:, :, :N_spokes_prep, :] #gets rid of the remaninig spokes
     print('  ksp_redu shape: ', ksp_redu.shape)
 
     # %% retrospecitvely split spokes
