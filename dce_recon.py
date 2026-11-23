@@ -122,6 +122,10 @@ if __name__ == "__main__":
     for c in range(ksp_zf.shape[1]): #fft along the z axis
         ksp_zf[:, c] = sp.fft(ksp_zf[:, c], axes=(0,))
 
+    # keep only requested slices after z-fft to save RAM
+    if args.slice_idx >= 0:
+        ksp_zf = ksp_zf[args.slice_idx : args.slice_idx + args.slice_inc]
+
     N_slices, N_coils, N_spokes, N_samples = ksp_zf.shape
 
     base_res = N_samples // 2 
@@ -135,6 +139,7 @@ if __name__ == "__main__":
 
     # %% retrospecitvely split spokes
     ksp_prep = np.swapaxes(ksp_redu, 0, 2)
+    del ksp_redu # free unused array from RAM
     ksp_prep_shape = ksp_prep.shape
     ksp_prep = np.reshape(ksp_prep, [N_time, args.spokes_per_frame] + list(ksp_prep_shape[1:])) # splits the spokes into time frames
     ksp_prep = np.transpose(ksp_prep, (3, 0, 2, 1, 4))
@@ -148,16 +153,13 @@ if __name__ == "__main__":
     print('  traj shape: ', traj.shape)
 
     # %% slice-by-slice recon
-
-    if args.slice_idx >= 0:
-        slice_loop = range(args.slice_idx, args.slice_idx + args.slice_inc, 1)
-    else:
-        slice_loop = range(N_slices)
+    slice_loop = range(N_slices)
+    start_idx = max(0, args.slice_idx)
 
     acq_slices = []
 
     for s in slice_loop:
-        print('>>> slice ', str(s).zfill(3))
+        print('>>> slice ', str(start_idx + s).zfill(3))
 
         # coil sensitivity maps
         print('> compute coil sensitivity maps')
@@ -178,18 +180,16 @@ if __name__ == "__main__":
                         show_pbar=False,
                         verbose=True).run()
 
-        acq_slices.append(R1)
+        acq_slices.append(sp.to_device(R1))
+        del C, k1, R1
+        cp.get_default_memory_pool().free_all_blocks()
 
-    acq_slices = sp.to_device(acq_slices)
+    acq_slices = np.squeeze(np.abs(np.array(acq_slices)))
 
-    acq_slices = cp.array(acq_slices)
-    acq_slices = cp.asnumpy(acq_slices)
-    acq_slices = np.squeeze(abs(acq_slices))
-
-        # save recon files
+    # save recon files
     f = h5py.File(OUT_DIR + '/' + args.dir + '_processed.h5', 'w')
     dset = f.create_dataset('temptv', data=acq_slices)
     dset.attrs['spokes_per_frame'] = args.spokes_per_frame
     dset.attrs['number_of_frames'] = N_time
-    dset.attrs['number_of_slices'] = args.slice_inc
+    dset.attrs['number_of_slices'] = N_slices
     f.close()
