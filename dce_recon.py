@@ -50,12 +50,12 @@ def get_coil(ksp, device=sp.Device(-1)):
 
     dcf = (traj[..., 0]**2 + traj[..., 1]**2)**0.5 #TO COMPENSATE FOR THE OVEREXPRESSION OF LOWER FREQUNCIES
 
-    F = sp.linop.NUFFT(ishape, traj)
+    F = sp.linop.NUFFT(ishape, traj) #interpolaztion to take the cartesein values of each pixel and find the place in the matrix
 
-    cim = F.H(ksp * dcf)
-    cim = sp.fft(cim, axes=(-2, -1))
+    cim = F.H(ksp * dcf) #transform it to a picture
+    cim = sp.fft(cim, axes=(-2, -1)) #regular fft to go to cartesein freq
 
-    mps = app.EspiritCalib(cim, device=device).run()
+    mps = app.EspiritCalib(cim, device=device).run()  #calculte the affect of each coil on each pixel
     return sp.to_device(mps)
 
 
