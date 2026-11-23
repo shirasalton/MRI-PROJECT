@@ -119,8 +119,8 @@ if __name__ == "__main__":
     ksp_zf[shift : shift + partitions, ...] = ksp #copy the rest and place in the right offset
     del ksp
 
-   for c in range(ksp_zf.shape[1]): #fft along the z axis
-       ksp_zf[:, c] = sp.fft(ksp_zf[:, c], axes=(0,))
+    for c in range(ksp_zf.shape[1]): #fft along the z axis
+        ksp_zf[:, c] = sp.fft(ksp_zf[:, c], axes=(0,))
 
     N_slices, N_coils, N_spokes, N_samples = ksp_zf.shape
 
