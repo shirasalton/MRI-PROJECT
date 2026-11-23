@@ -105,7 +105,10 @@ if __name__ == "__main__":
     print('> kspace shape ', ksp_f.shape)
     f.close()
 
-    ksp = ksp_f[0] + 1j * ksp_f[1] #make it a 1D array of complex numbers
+    ksp = np.empty(ksp_f.shape[1:], dtype=np.complex64) #make it a 1D array of complex numbers
+    ksp.real = ksp_f[0]
+    ksp.imag = ksp_f[1]
+    del ksp_f
     ksp = np.transpose(ksp, (3, 2, 0, 1)) #np fft needs it last
 
     # zero-fill the slice dimension
@@ -114,8 +117,10 @@ if __name__ == "__main__":
 
     ksp_zf = np.zeros_like(ksp, shape=[args.images_per_slab] + list(ksp.shape[1:])) #change the dimenstions for the required ones and pad with zeros along z axis
     ksp_zf[shift : shift + partitions, ...] = ksp #copy the rest and place in the right offset
+    del ksp
 
-    ksp_zf = sp.fft(ksp_zf, axes=(0,)) #fft along the z axis
+   for c in range(ksp_zf.shape[1]): #fft along the z axis
+       ksp_zf[:, c] = sp.fft(ksp_zf[:, c], axes=(0,))
 
     N_slices, N_coils, N_spokes, N_samples = ksp_zf.shape
 
@@ -157,7 +162,7 @@ if __name__ == "__main__":
         # coil sensitivity maps
         print('> compute coil sensitivity maps')
         C = get_coil(ksp_zf[s], device=device)
-        C = C[:, None, :, :]
+        C = C.reshape(1, 1, 1, C.shape[-3], 1, C.shape[-2], C.shape[-1])
         print('  coil shape: ', C.shape)
 
         # recon
