@@ -46,8 +46,11 @@ METRICS (sweep_metrics.csv)
 """
 
 import argparse
+import contextlib
 import csv
+import io
 import os
+import sys
 import time
 
 import h5py
@@ -129,8 +132,17 @@ def get_coil(ksp, device):
     F = sp.linop.NUFFT([N_coils, base_res, base_res], traj)
     cim = F.H(ksp * dcf)
     cim = sp.fft(cim, axes=(-2, -1))
-    mps = app.EspiritCalib(cim, device=device).run()
+    with quiet():
+        mps = app.EspiritCalib(cim, device=device, show_pbar=False).run()
     return sp.to_device(mps)
+
+
+@contextlib.contextmanager
+def quiet():
+    """Hide SigPy's internal prints and progress bars (shape dumps, per-iteration output)."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        yield
 
 
 def pick_device():
@@ -195,7 +207,7 @@ def preview_volume(h5_path, out_file, args, device):
                    'post': slice(min(N_spokes - 1, int(60 / st)), min(N_spokes, int(120 / st)))}
         acc = {k: np.zeros((args.images_per_slab, base_res, base_res), np.float32) for k in windows}
         for c in range(N_coils):
-            print(f'> preview coil {c + 1}/{N_coils}')
+            print(f'\r> preview: coil {c + 1}/{N_coils}', end='', flush=True)
             kz = load_kz(dset, c, args.images_per_slab, args.center_partition)
             for name, w in windows.items():
                 n = w.stop - w.start
@@ -206,6 +218,7 @@ def preview_volume(h5_path, out_file, args, device):
                     acc[name] += sp.to_device(abs(img) ** 2) / n ** 2
                 del k, img
                 free_gpu()
+    print()
     pre, post = (display(np.sqrt(acc[k])) for k in ('pre', 'post'))
     scale = np.percentile(post, 99.5)
     np.savez_compressed(out_file, pre=(pre / scale).astype(np.float16),
@@ -245,7 +258,8 @@ def recon(ksp, mps, cfg, device):
         if cfg['regu'] == 'LLR':
             kw.update(blk_shape=tuple(cfg['blk_shape']), blk_strides=tuple(cfg['blk_shape']))
 
-    R = app.HighDimensionalRecon(k, C, **kw).run()
+    with quiet():
+        R = app.HighDimensionalRecon(k, C, **kw).run()
     R = np.abs(sp.to_device(R)).reshape(N_time, base_res, base_res)
     free_gpu()
     return display(R)
