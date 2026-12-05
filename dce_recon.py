@@ -2,6 +2,7 @@ import argparse
 import h5py
 import os
 import pathlib
+import time
 
 import numpy as np
 import sigpy as sp
@@ -52,10 +53,11 @@ def get_coil(ksp, device=sp.Device(-1)):
 
     F = sp.linop.NUFFT(ishape, traj) #interpolaztion to take the cartesein values of each pixel and find the place in the matrix
 
-    cim = F.H(ksp * dcf) #transform it to a picture
-    cim = sp.fft(cim, axes=(-2, -1)) #regular fft to go to cartesein freq
+    with device:  # on the GPU when there is one (same math, much faster than on the CPU)
+        cim = F.H(sp.to_device(ksp * dcf, device)) #transform it to a picture
+        cim = sp.fft(cim, axes=(-2, -1)) #regular fft to go to cartesein freq
 
-    mps = app.EspiritCalib(cim, device=device).run()  #calculte the affect of each coil on each pixel
+    mps = app.EspiritCalib(cim, device=device, show_pbar=False).run()  #calculte the affect of each coil on each pixel
     return sp.to_device(mps)
 
 
@@ -99,32 +101,32 @@ if __name__ == "__main__":
     # %% read in k-space data
     IN_DIR = args.dir + '/' + args.data #chain dir
     #print('> read in data ', IN_DIR) 
-    f = h5py.File(IN_DIR, 'r') #save readonly
-    ksp_f = f['kspace'][:].T #take the kspace sampling from h5
-    ksp_f = np.transpose(ksp_f, (4, 3, 2, 1, 0)) #why?
-    print('> kspace shape ', ksp_f.shape)
-    f.close()
+    # Same result as: zero-fill the partitions to images_per_slab, centred FFT along z,
+    # keep slices [slice_idx : slice_idx + slice_inc]. But only the kept slices are computed
+    # (a small matrix multiply instead of a 192-slice FFT of the whole case), and the file
+    # is read in chunks of spokes, so RAM stays low.
+    t_load = time.time()
+    with h5py.File(IN_DIR, 'r') as f:
+        dset = f['kspace'] # raw layout: (2 = real/imag, spokes, samples, coils, partitions)
+        print('> kspace shape ', dset.shape)
+        _, N_spk, N_smp, N_coil, partitions = dset.shape
+        shift = int(args.images_per_slab / 2 - args.center_partition) #the requiered offset for the center of kspace to be in the center of our matrix
 
-    ksp = np.empty(ksp_f.shape[1:], dtype=np.complex64) #make it a 1D array of complex numbers
-    ksp.real = ksp_f[0]
-    ksp.imag = ksp_f[1]
-    del ksp_f
-    ksp = np.transpose(ksp, (3, 2, 0, 1)) #np fft needs it last
+        z_all = np.arange(args.images_per_slab)
+        z_sel = z_all[args.slice_idx : args.slice_idx + args.slice_inc] if args.slice_idx >= 0 else z_all
 
-    # zero-fill the slice dimension
-    partitions = ksp.shape[0] #how many z slices are there?
-    shift = int(args.images_per_slab / 2 - args.center_partition) #the requiered offset for the center of kspace to be in the center of our matrix
+        # column p of W = centred z-FFT of a unit impulse placed at partition shift + p
+        E = np.zeros((args.images_per_slab, partitions), dtype=np.complex64)
+        E[shift + np.arange(partitions), np.arange(partitions)] = 1
+        W = sp.fft(E, axes=(0,))[z_sel] # (kept slices, partitions)
 
-    ksp_zf = np.zeros_like(ksp, shape=[args.images_per_slab] + list(ksp.shape[1:])) #change the dimenstions for the required ones and pad with zeros along z axis
-    ksp_zf[shift : shift + partitions, ...] = ksp #copy the rest and place in the right offset
-    del ksp
-
-    for c in range(ksp_zf.shape[1]): #fft along the z axis
-        ksp_zf[:, c] = sp.fft(ksp_zf[:, c], axes=(0,))
-
-    # keep only requested slices after z-fft to save RAM
-    if args.slice_idx >= 0:
-        ksp_zf = ksp_zf[args.slice_idx : args.slice_idx + args.slice_inc]
+        ksp_zf = np.empty((len(z_sel), N_coil, N_spk, N_smp), dtype=np.complex64)
+        step = 16
+        for s0 in range(0, N_spk, step):
+            raw = dset[:, s0:s0 + step]
+            k = (raw[0] + 1j * raw[1]).astype(np.complex64) # (spokes, samples, coils, partitions)
+            ksp_zf[:, :, s0:s0 + step, :] = np.tensordot(k, W, axes=([3], [1])).transpose(3, 2, 0, 1)
+    print(f'> loaded {len(z_sel)} slices in {time.time() - t_load:.0f}s')
 
     N_slices, N_coils, N_spokes, N_samples = ksp_zf.shape
 
@@ -160,10 +162,12 @@ if __name__ == "__main__":
 
     for s in slice_loop:
         print('>>> slice ', str(start_idx + s).zfill(3))
+        t0 = time.time()
 
         # coil sensitivity maps
         print('> compute coil sensitivity maps')
         C = get_coil(ksp_zf[s], device=device)
+        t_coil = time.time() - t0
         C = C.reshape(1, 1, 1, C.shape[-3], 1, C.shape[-2], C.shape[-1])
         print('  coil shape: ', C.shape)
 
@@ -178,9 +182,10 @@ if __name__ == "__main__":
                         solver='ADMM', rho=0.1,
                         device=device,
                         show_pbar=False,
-                        verbose=True).run()
+                        verbose=False).run()
 
         acq_slices.append(sp.to_device(R1))
+        print(f'  time: coil maps {t_coil:.1f}s, recon {time.time() - t0 - t_coil:.1f}s')
         del C, k1, R1
         cp.get_default_memory_pool().free_all_blocks()
 
