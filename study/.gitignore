@@ -1,0 +1,5 @@
+derived/*
+!derived/.gitkeep
+reports/*
+!reports/.gitkeep
+__pycache__/

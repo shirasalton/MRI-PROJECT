@@ -1,0 +1,61 @@
+# Single source of truth for study parameters. Every value marked ASSUMPTION or VERIFY must be
+# confirmed (docs/facts.md) or justified (docs/decisions.md) before the pilot.
+
+acquisition:                 # VERIFY all of these from the h5 headers (src/recon/inspect_h5.py)
+  n_spokes: 288
+  spoke_time_s: 0.5208       # 150 s / 288; VERIFY = TR x acquired partitions
+  tr_s: 0.00487              # VERIFY (from the ELITE paper)
+  flip_deg: 10               # VERIFY
+  injection_s: 30            # VERIFY; supported by the student's 014_2 runs (flat baseline, rise after ~30 s)
+  dynamic_suffix: "_2"       # VERIFY; supported by 014_2 enhancing and by ELITE's example case 141_2
+
+arms:                        # Phase 2 of the plan; C and D need ELITE (MATLAB) + masks, see blockers.md
+  A: {method: grasp_tv, spokes_per_frame: 8, lamda: 0.001, iterations: null, rho: null}   # set after S6 (convergence)
+  B: {method: grasp_tv, spokes_per_frame: [2, 4], lamda: 0.001, iterations: null, rho: null}
+  C: {method: elite, spokes_per_frame: 8}
+  D: {method: elite_resnet, spokes_per_frame: 2}
+
+model_free:
+  onset_threshold_re: 0.10   # lesion onset: RE >= 10% for `persist` consecutive frames (ASSUMPTION)
+  aorta_threshold_re: 0.50   # aortic onset (ASSUMPTION)
+  persist_frames: 2
+  iauc_window_s: 60
+  early_window_s: [60, 90]   # after injection; exploratory SER_win only
+  higher_is_malignant:       # PRE-SPECIFIED direction for AUC, never flipped after seeing data
+    ms: true
+    pe: true
+    iauc60: true
+    tte: false               # shorter TTE = more suspicious
+    bat: false
+    ttp: false
+    ser_win: false           # lower late/early ratio = washout
+    washout: false
+    Ktrans: true
+    Fp: true
+    PS: true
+    vp: true
+    ve: null                 # no pre-specified direction -> two-sided reporting only
+
+conversion:                  # used only for the PKM (H3) route
+  r1_per_mM_s: 5.0           # ASSUMPTION: gadobutrol in plasma at 3 T; sensitivity range below
+  r1_sensitivity: [4.0, 5.0, 6.0]
+  t1_0_s: {malignant: 1.5, benign: 1.4, fibroglandular: 1.3}   # quoted in the ELITE paper (VERIFY)
+  t1_blood_s: 1.66           # ASSUMPTION: literature value for blood at 3 T
+  hematocrit: 0.42           # ASSUMPTION
+  aif: [patient_aorta, parker_population]
+
+pkm:
+  model: 2cxm
+  fit_delay: true
+  max_delay_s: 15
+  n_starts: 8
+  seed: 0
+
+stats:
+  n_boot: 2000
+  alpha: 0.05
+  seed: 0
+  primary: {hypothesis: H1, metric: ms, arm_test: D, arm_ref: A}   # if D is unavailable see decisions.md D5
+  secondary: [H2_tte, H3_pkm]
+  correction_secondary: holm
+  one_exam_per_patient: true # decisions.md D3
