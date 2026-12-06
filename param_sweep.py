@@ -233,8 +233,8 @@ def display(img):
     return np.flip(img, axis=(-2, -1))
 
 
-def recon(ksp, mps, cfg, device):
-    """One reconstruction. Returns magnitude images (N_time, Ny, Nx), display orientation."""
+def make_app(ksp, mps, cfg, device):
+    """Build (don't run) the reconstruction. Returns (app, N_time, base_res)."""
     N_coils, N_spokes, N_samples = ksp.shape
     base_res = N_samples // 2
     spf = cfg['spf']
@@ -259,7 +259,15 @@ def recon(ksp, mps, cfg, device):
             kw.update(blk_shape=tuple(cfg['blk_shape']), blk_strides=tuple(cfg['blk_shape']))
 
     with quiet():
-        R = app.HighDimensionalRecon(k, C, **kw).run()
+        a = app.HighDimensionalRecon(k, C, **kw)
+    return a, N_time, base_res
+
+
+def recon(ksp, mps, cfg, device):
+    """One reconstruction. Returns magnitude images (N_time, Ny, Nx), display orientation."""
+    a, N_time, base_res = make_app(ksp, mps, cfg, device)
+    with quiet():
+        R = a.run()
     R = np.abs(sp.to_device(R)).reshape(N_time, base_res, base_res)
     free_gpu()
     return display(R)
@@ -424,6 +432,8 @@ def main():
     p.add_argument('--times', type=float, nargs='+', default=[15, 45, 90, 140],
                    help='times (s) of the frames shown in sweep_frames.png')
     p.add_argument('--ref-iters', type=int, default=30, help='CG iterations for the reference')
+    p.add_argument('--conv-iters', type=int, default=200,
+                   help='iterations of the long runs in the convergence experiments [200]')
     args = p.parse_args()
 
     data = args.data or os.path.basename(os.path.normpath(args.dir)) + '.h5'
@@ -445,8 +455,13 @@ def main():
                 rho=args.base_rho, regu='TV', regu_axes=[0], blk_shape=list(args.blk))
     experiments, aliases = build_experiments(base, args)
 
+    conv_all = ['conv_rho', 'conv_long', 'conv_lamda']
+    conv_names = [n for e in args.experiments for n in (conv_all if e == 'convergence' else [e])
+                  if n in conv_all]
     names = []
     for e in args.experiments:
+        if e == 'convergence' or e in conv_all:
+            continue
         if e == 'all':
             names += list(experiments)
         elif e in aliases:
@@ -455,7 +470,7 @@ def main():
             names.append(e)
         else:
             raise SystemExit(f'unknown experiment {e!r}. Choose from: '
-                             f'{sorted(list(experiments) + list(aliases))}')
+                             f'{sorted(list(experiments) + list(aliases) + conv_all + ["convergence"])}')
     names = list(dict.fromkeys(names))
 
     # ---- data for one slice (cached) -------------------------------------------------
@@ -492,6 +507,11 @@ def main():
                                    max_iter=args.ref_iters), device)[0]
         np.save(ref_file, ref)
         print(f'> reference ({N_spokes} spokes, 1 frame) in {time.time() - t0:.0f}s')
+
+    # ---- convergence experiments (convergence.py) ---------------------------------------
+    if conv_names:
+        from convergence import run_convergence
+        run_convergence(list(dict.fromkeys(conv_names)), ksp, mps, ref, base, args, out, cache, device)
 
     # ---- experiments --------------------------------------------------------------------
     for name in names:

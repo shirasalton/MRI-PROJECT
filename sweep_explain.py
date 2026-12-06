@@ -183,12 +183,117 @@ def _rho(rows):
     return out
 
 
+# ---------------------------------------------------------------------------------------------
+# Convergence experiments (convergence.py): conv_rho, conv_long, conv_lamda
+
+def _conv_rho(df, folder):
+    import json, os
+    rows = df.sort_values('rho')
+    n = int(rows['iters'].iloc[0])
+    out = [f"ניסוי A: אותה בעיה (36 קווים לפריים, TV בזמן, λ=0.001) נפתרה עם כמה ערכי ρ, {n} איטרציות כל אחד, "
+           "ובכל איטרציה נמדד כמה הפותר עוד רחוק מהפתרון. ρ לא אמור לשנות את התשובה הסופית, רק את המהירות שמגיעים אליה."]
+    best = rows[rows['best'].astype(str) == 'yes']
+    if len(best):
+        b = best.iloc[0]
+        out.append(f"<b>ρ הכי מהיר: {b['rho']:g}</b>. אחריו פער האילוץ (‖Gx−z‖, הגרף השמאלי) הוא {_pct(_num(b['res_end']))} "
+                   f"והתמונה זזה {_pct(_num(b['chg_end']))} באיטרציה האחרונה. הוא נשמר ב-best_rho.json וניסויים B ו-C משתמשים בו.")
+    slow = rows.iloc[0]
+    if len(best) and slow['rho'] != best.iloc[0]['rho']:
+        out.append(f"לעומת זאת ב-ρ={slow['rho']:g} פער האילוץ נשאר {_pct(_num(slow['res_end']))}: "
+                   "הפותר עוד לא סיים, גם אם התמונה כבר כמעט לא זזה. לכן 'התמונה לא משתנה' לבד לא מוכיח התכנסות.")
+    agr = os.path.join(folder, 'conv_agreement.csv')
+    if os.path.exists(agr):
+        a = pd.read_csv(agr)
+        parts = ', '.join(f"{int(r.iteration)} איט׳: {_pct(r.max_diff)}" for r in a.itertuples())
+        out.append(f"ההבדל הגדול ביותר בין התמונות של ערכי ρ שונים: {parts}.")
+        last = a.iloc[-1]
+        if last['max_diff'] < CONVERGED:
+            out.append(f"<b>מסקנה:</b> אחרי {int(last.iteration)} איטרציות כל ערכי ρ נותנים כמעט אותה תמונה: יש התכנסות, "
+                       "וכל הבדל גדול בין ערכי ρ בניסוי rho נבע מעצירה מוקדמת.")
+        else:
+            out.append(f"<b>מסקנה:</b> גם אחרי {int(last.iteration)} איטרציות ההבדל הוא {_pct(last.max_diff)}: "
+                       "הפותר איטי מאוד בבעיה הזאת. ערכי ρ הקטנים כנראה עוד רחוקים; סמכי על ה-ρ הכי מהיר.")
+    pk = rows['peak_enh'].map(_num)
+    if pk.notna().all():
+        out.append(f"העלייה המקסימלית בנגע לפי ρ: " + ', '.join(f"ρ={r:g}: {_pct(v)}" for r, v in zip(rows['rho'], pk)) + '.')
+    return out
+
+
+def _short_long(df, what):
+    out = []
+    n = int(df['iters'].max())
+    for setting, g in df.groupby('setting', sort=False):
+        s = g[g['iters'] == g['iters'].min()].iloc[0]
+        l = g[g['iters'] == g['iters'].max()].iloc[0]
+        ps, pl = _num(s['peak_enh']), _num(l['peak_enh'])
+        d = _num(s.get('img_diff'))
+        verdict = 'כמעט זהה' if d < CONVERGED else 'שונה'
+        out.append(f"<b>{setting}</b>: התמונה אחרי {int(s['iters'])} איטרציות שונה ב-{_pct(d)} מזו של {n} ({verdict}); "
+                   f"העלייה בנגע {_pct(ps)} ← {_pct(pl)}.")
+    return out
+
+
+def _rank(df, col, it):
+    g = df[df['iters'] == it]
+    return list(g.sort_values(col, ascending=False)['setting'])
+
+
+def _conv_long(df, folder):
+    n = int(df['iters'].max())
+    out = [f"ניסוי B: ההגדרות הכי טובות מהסריקה הקודמת רצו פעם 10 איטרציות (כמו השחזור הראשי) ופעם {n}, "
+           "עם ה-ρ שנבחר בניסוי A. אם 10 ו-{n} כמעט זהים, 10 איטרציות מספיקות לשחזור הזה.".replace('{n}', str(n))]
+    out += _short_long(df, 'setting')
+    big = df.groupby('setting')['img_diff'].max().map(_num)
+    if (big < CONVERGED).all():
+        out.append(f"<b>מסקנה:</b> כל ההגדרות כמעט לא משתנות בין 10 ל-{n} איטרציות: 10 מספיקות.")
+    else:
+        bad = ', '.join(big[big >= CONVERGED].index)
+        out.append(f"<b>מסקנה:</b> ב-{bad} יש עוד שינוי אחרי 10 איטרציות; לשחזור הסופי עם ההגדרה הזאת כדאי יותר איטרציות. "
+                   "בדקי בעקומות אם השינוי בצורת העלייה או רק ברמת הרעש.")
+    if df['peak_enh'].notna().all():
+        r10, rn = _rank(df, 'peak_enh', 10), _rank(df, 'peak_enh', n)
+        if r10 == rn:
+            out.append("סדר ההגדרות לפי גובה העלייה זהה ב-10 וב-" + str(n) + " איטרציות, אז ההשוואה ביניהן ב-10 איטרציות הוגנת.")
+        else:
+            out.append(f"סדר ההגדרות לפי גובה העלייה משתנה: ב-10 איטרציות {' > '.join(r10)}, ב-{n} {' > '.join(rn)}. "
+                       "השוואה ב-10 איטרציות עלולה להטעות.")
+    return out
+
+
+def _conv_lamda(df, folder):
+    n = int(df['iters'].max())
+    out = [f"ניסוי C: אותה סריקת λ (36 קווים לפריים, TV בזמן), פעם ב-10 איטרציות ופעם ב-{n}. "
+           "השאלה: האם ההמלצה על λ נשארת אחרי שהפותר מתכנס?"]
+    out += _short_long(df, 'setting')
+    for it in (10, n):
+        g = df[df['iters'] == it].copy()
+        g['lam'] = g['key'].map(lambda k: float(KEY_RE.match(k).group(2)) if KEY_RE.match(k) else math.nan)
+        g['pk'] = g['peak_enh'].map(_num)
+        noise = 'baseline_cv' if g['baseline_cv'].map(_num).notna().all() else 'bg_ratio'
+        g['nz'] = g[noise].map(_num)
+        top = g['pk'].max()
+        ok = g[g['pk'] >= 0.95 * top]
+        if len(ok):
+            b = ok.sort_values('nz').iloc[0]
+            out.append(f"ב-{it} איטרציות: λ מומלץ = <b>{b['lam']:g}</b> (הכי מעט רעש מבין אלה ששומרים 95% מהשיא, שיא {_pct(b['pk'])}).")
+    return out
+
+
+CONV_EXPLAINERS = {'conv_rho': _conv_rho, 'conv_long': _conv_long, 'conv_lamda': _conv_lamda}
+
+
 LEGEND = ("<b>המדדים:</b> רעד לפני ההזרקה (baseline_cv) = כמה האות בריבוע זז כשהוא אמור להיות שטוח; "
           "עלייה מקסימלית (peak_enh) = בכמה האות עלה אחרי חומר הניגוד; חצי-עלייה (t_half) = מתי העלייה הגיעה לחצי; "
-          "פסים באוויר (bg_ratio) = ארטיפקטים מחוץ לגוף; diff_vs_last = הבדל מהשורה האחרונה בטבלה.")
+          "פסים באוויר (bg_ratio) = ארטיפקטים מחוץ לגוף; diff_vs_last = הבדל מהשורה האחרונה בטבלה; img_diff = הבדל בין 10 איטרציות לריצה הארוכה.")
 
 
 def explain(name, csv_path):
+    import os
+    if name in CONV_EXPLAINERS:
+        df = pd.read_csv(csv_path)
+        if df.empty:
+            return ['אין תוצאות בניסוי הזה.']
+        return CONV_EXPLAINERS[name](df, os.path.dirname(csv_path)) + [LEGEND]
     rows = _parse(pd.read_csv(csv_path))
     if not rows:
         return ['אין תוצאות בניסוי הזה.']
