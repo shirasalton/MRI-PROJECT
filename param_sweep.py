@@ -49,6 +49,7 @@ import argparse
 import contextlib
 import csv
 import io
+import json
 import os
 import sys
 import time
@@ -450,6 +451,8 @@ def main():
     out = args.out or os.path.join(args.dir, f'sweep_slice{args.slice:03d}')
     cache = os.path.join(out, 'cache')
     os.makedirs(cache, exist_ok=True)
+    with open(os.path.join(out, 'sweep_args.json'), 'w') as fh:   # lets the notebook reuse this slice
+        json.dump(dict(slice=args.slice, roi=args.roi, bg=args.bg, injection=args.injection), fh)
 
     base = dict(spf=args.base_spokes, lamda=args.base_lamda, max_iter=args.base_iters,
                 rho=args.base_rho, regu='TV', regu_axes=[0], blk_shape=list(args.blk))
