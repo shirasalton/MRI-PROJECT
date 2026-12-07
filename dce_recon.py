@@ -197,4 +197,5 @@ if __name__ == "__main__":
     dset.attrs['spokes_per_frame'] = args.spokes_per_frame
     dset.attrs['number_of_frames'] = N_time
     dset.attrs['number_of_slices'] = N_slices
+    dset.attrs['first_slice'] = start_idx   # 0-based index of the first slice in the 192-image slab
     f.close()
